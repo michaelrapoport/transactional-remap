@@ -4,6 +4,10 @@
 
 Transactional Remap is a Python benchmark for recovering a coupled fluid–structure simulation when a time step fails. Run it in one process or distribute both meshes across MPI ranks. Both versions preserve the failed iterations so you can inspect what happened and compare the retry with the original attempt.
 
+**Technical whitepaper by Michael Rapoport**
+
+[Adaptive time-step rollback and dual-mode mesh remapping in coupled simulations](docs/whitepaper.md) · [Download PDF](https://raw.githubusercontent.com/michaelrapoport/transactional-remap/main/docs/whitepaper.pdf)
+
 [Serial guide](docs/serial.md) · [MPI and Slurm guide](hpc/README.md) · [Checkpoint architecture](docs/checkpoints.md) · [Configuration](coupling.yaml)
 
 ## Choose a run

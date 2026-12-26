@@ -1,6 +1,6 @@
 # Distributed panel benchmark
 
-[Overview](../README.md) · [Checkpoint architecture](../docs/checkpoints.md) · [Serial reference](../docs/serial.md)
+[Overview](../README.md) · [Whitepaper by Michael Rapoport](../docs/whitepaper.md) · [Checkpoint architecture](../docs/checkpoints.md) · [Serial reference](../docs/serial.md)
 
 Each MPI rank advances part of the fluid mesh and part of the structural mesh. Rank zero manages the SQL transaction. Arrays stay partitioned during computation, checkpoint and restore.
 
