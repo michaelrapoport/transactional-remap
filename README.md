@@ -2,6 +2,12 @@
 
 [![Benchmark](https://github.com/michaelrapoport/transactional-remap/actions/workflows/benchmark.yml/badge.svg)](https://github.com/michaelrapoport/transactional-remap/actions/workflows/benchmark.yml)
 
+[![Distributed panel](https://github.com/michaelrapoport/transactional-remap/actions/workflows/mpi.yml/badge.svg)](https://github.com/michaelrapoport/transactional-remap/actions/workflows/mpi.yml)
+
+**[Distributed HPC guide](hpc/README.md)** · [Slurm job](hpc/panel.sbatch) · [Large mesh](hpc/panel.yaml)
+
+Choose the serial reference below for a first run or the MPI version for partitioned computation, shared checkpoints, PostgreSQL and restart across jobs.
+
 What happens when a fluid solver and a flexible panel stop agreeing halfway through a simulation? This executable 1D example injects a stiffness shock, restores both models from the same checkpoint, and completes the run with a smaller time step.
 
 **Watch the two attempts at 0.20 s.** The first exhausts five iterations. After rollback to 0.10 s, the solver takes a half step to 0.15 s. It reaches 0.20 s again in three iterations and keeps the smaller step through 0.30 s.
@@ -10,7 +16,7 @@ What happens when a fluid solver and a flexible panel stop agreeing halfway thro
 
 Each dot is a recorded coupling iteration. The horizontal axis follows execution order, so the target time moves backward after the rejected attempt. The dotted line marks the tolerance of 0.0001.
 
-## Run it
+## Run the serial reference
 
 Use Python 3.11 or newer with SQLite support. PyYAML is the only third-party runtime dependency. The models run in one process with local files. No credentials, environment variables, database server or external solvers are required.
 
@@ -120,4 +126,4 @@ For batch use, install the same dependencies on the worker and provide one writa
 | Missing or corrupt field | Restore the complete run from a trusted copy or rerun in a new directory. |
 | Target mesh lost a signed component | Increase the receiving mesh resolution. |
 
-This proof of concept uses synthetic, in-process models. SQLite makes the ledger transition atomic. File writes and solver restores are separate operations, so an interrupted process can leave unreferenced files. There is no automatic crash restart, distributed transaction, production CFD validation or measured HPC throughput claim.
+The serial reference uses synthetic, in-process models. SQLite makes the ledger transition atomic. File writes and solver restores are separate operations, so an interrupted process can leave unreferenced files. The MPI version supports explicit job restart. Both versions use synthetic 1D physics, and neither implements a distributed transaction across files and SQL.

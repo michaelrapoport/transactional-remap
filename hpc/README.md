@@ -1,0 +1,79 @@
+# Distributed panel benchmark
+
+Each MPI rank advances part of the fluid mesh and part of the structural mesh. Rank zero manages the SQL transaction. Arrays stay partitioned during computation, checkpoint and restore.
+
+## Run on Linux
+
+From the repository root with Python 3.11+ in a fresh environment, install the local MPICH distribution. If your cluster already provides MPI, follow the Slurm instructions below instead.
+
+~~~bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install mpich -r hpc/requirements.txt
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+mpiexec -n 3 python -m mpi4py -m hpc.run --out runs/first
+mpiexec -n 3 python -m mpi4py -m hpc.run --out runs/first --verify
+python -m hpc.compare runs/first
+~~~
+
+The default [128/80 configuration](../coupling.yaml) produces 23 records including the seed. Look for one rejected 0.20 s attempt, a 0.15 s retry and a final `committed_time=0.30` with `complete=True`. The comparison command reconstructs every field and runs the serial reference, so reserve it for small cases.
+
+### Test restart after rollback
+
+~~~bash
+mpiexec -n 4 python -m mpi4py -m hpc.run --out runs/restart --stop-after 2
+mpiexec -n 4 python -m mpi4py -m hpc.run --out runs/restart --resume
+mpiexec -n 4 python -m mpi4py -m hpc.run --out runs/restart --verify
+~~~
+
+The first command exits after recording the five rejected iterations. The next job reloads the 0.10 s checkpoint and recovers the proposed 0.05 s step from the rejected attempt. An interrupted job can retry an unfinished attempt after the database rolls back the disconnected writer.
+
+Keep the original rank count, run directory and database. Only one job may write to a run at a time. The MPI Python launcher shown above aborts the job on an uncaught rank error. Relaunch after the previous job ends. If the seed never committed, use a fresh directory.
+
+## Submit on Slurm
+
+1. Load the site Python and MPI modules and activate a shared environment. Use the site's mpi4py build or compile against the loaded MPI as shown below. Avoid mixing a bundled MPICH runtime with a different launcher.
+2. Choose shared POSIX storage supporting hard links and read-after-close visibility. Every rank needs the same checkout, environment and output path.
+3. Supply PostgreSQL settings through the job environment. Rank zero needs a writable schema and permission to create or use the `mpi_iterations` table. The example assumes a configured libpq service named remap. Keep credentials in a site-managed password file or secret store.
+4. Review the account, partition, task count and launch settings in [panel.sbatch](panel.sbatch). The script assumes `srun` can launch your MPI build across nodes. Some sites require a specific MPI plugin or their own launcher.
+
+~~~bash
+MPICC=mpicc python -m pip install --no-binary=mpi4py --no-cache-dir -r hpc/requirements.txt
+export REMAP_ROOT=/shared/scratch/$USER/remap
+export REMAP_DSN='service=remap'
+sbatch hpc/panel.sbatch
+~~~
+
+The job requests four ranks on each of two nodes, one CPU per rank and 15 minutes. The default [panel.yaml](panel.yaml) uses 131,073 fluid and 81,921 structural nodes. Set `REMAP_CONFIG` to another YAML path before submission to change the mesh or time controls. Both meshes need at least one node per rank.
+
+Find the run in `$REMAP_ROOT/panel-<job-id>` and logs in `panel-<job-id>.log`. To resume in a new allocation, use the original task count and directory with `srun --kill-on-bad-exit=1 python -m mpi4py -m hpc.run --out /path/to/original --resume`. The submission script always starts a fresh run.
+
+## Communication and storage
+
+| Phase | Mechanism |
+|---|---|
+| Partition | [mesh.py](mesh.py) assigns contiguous node ranges independently on each mesh. Integer bounds handle uneven divisions. |
+| Exchange | Each target node needs two source neighbors. Ranks exchange requested indices once, then use typed MPI Alltoallv buffers for the requested values. |
+| Reduce | Global sums provide the signed trapezoidal integral and relative L2 displacement residual. The conservative operator uses separate sign integrals when the target integral nearly cancels. |
+| Save | Each rank writes little-endian float64 pressure, displacement and traction chunks. Rank zero gathers digest strings and stores an ordered manifest. |
+| Decide | [storage.py](storage.py) records candidates and resolves each attempt in one SQL transaction. Rank zero broadcasts the checkpoint key after commit. |
+| Recover | The leader scatters manifest entries. Each rank reads, hashes and checks the sizes of its local fields. Physical time advances only on convergence. |
+
+`--postgres` selects PostgreSQL with serializable isolation at creation. Omit it for local SQLite. The backend is recorded in `run.json` with the run ID, rank count and YAML. The local journal is `mpi.sqlite`. PostgreSQL users should retain the corresponding rows when archiving `run.json` and `chunks/`.
+
+~~~sql
+SELECT attempt, k, target, dt, residual, status
+FROM mpi_iterations
+WHERE run_id = 'replace-with-run-id'
+ORDER BY attempt, k;
+~~~
+
+Verification checks the ledger chain and all referenced chunks, including rejected candidates. Resume checks the chain and loads the latest committed fields. A valid partial run can pass verification. Check `complete` separately. The chain cannot detect removal of a valid suffix without an external record. SQL and the filesystem have separate failure boundaries. Interrupted writes can leave orphan chunks. Restore any missing or corrupt referenced chunk from backup.
+
+## Measurements and limits
+
+A four-rank MPICH run on one Linux host under WSL used the larger panel, completed 22 iterations through 0.30 s and verified all 23 records. The maximum absolute load difference at attempt endpoints was 4.55e-13. A three-rank restart on the small mesh matched every serial field within the [comparison tolerances](compare.py).
+
+`max_wall_s` reports the slowest rank's time in the stepping loop, including field writes, communication and SQL commits. It excludes startup, partition planning, initial checkpoint, restart loading and final verification. For scaling studies, hold the mesh and storage fixed, repeat runs with fresh directories and compare identical iteration counts. Collective bookkeeping grows with rank count. Small files, metadata contention and global reductions can dominate at scale.
+
+The models are synthetic and one-dimensional. Multi-node speedup, hardware RDMA performance and 3D accuracy remain unmeasured.
