@@ -51,6 +51,8 @@ def main(comm, args):
         print(f"run={info['run_id']} ranks={comm.size} nodes={nf}/{ns}", flush=True)
     if args.resume or args.verify:
         rows = journal.history() if leader else None
+        audit = []
+        accepted_u = None
         count = 0
         checkpoint = None
         while True:
@@ -59,7 +61,36 @@ def main(comm, args):
                 break
             attempt, k, target, step, error, status, key = row
             if args.verify:
-                chunks.load(comm, key, sizes)
+                p, u, traction = chunks.load(comm, key, sizes)
+                if k:
+                    if k == 1:
+                        previous = accepted_u
+                    measured = residual(comm, u, previous)
+                    if not math.isclose(measured, error, rel_tol=1e-9, abs_tol=1e-12):
+                        raise ValueError(
+                            f"Residual mismatch at attempt {attempt}, k={k}"
+                        )
+                    if (measured < eps) != (status == "COMMITTED"):
+                        raise ValueError(
+                            f"Decision mismatch at attempt {attempt}, k={k}"
+                        )
+                    previous = u
+                if status == "COMMITTED":
+                    accepted_u = u
+                if args.audit:
+                    drift = abs(fluid.integral(p) - solid.integral(traction))
+                    if leader:
+                        audit.append(
+                            {
+                                "attempt": attempt,
+                                "k": k,
+                                "target": float(target),
+                                "dt": float(step),
+                                "residual": error,
+                                "status": status,
+                                "load_error": drift,
+                            }
+                        )
             if status == "COMMITTED":
                 t = Decimal(target)
                 checkpoint = key
@@ -74,6 +105,19 @@ def main(comm, args):
         if args.verify:
             if leader:
                 journal.db.close()
+                if args.audit:
+                    with args.audit.open("x", encoding="utf8") as output:
+                        json.dump(
+                            {
+                                "ranks": comm.size,
+                                "nodes": [nf, ns],
+                                "complete": t == end,
+                                "rows": audit,
+                            },
+                            output,
+                            indent=2,
+                            allow_nan=False,
+                        )
             return
         p, u, traction = chunks.load(comm, checkpoint, sizes)
         if leader:
@@ -162,4 +206,10 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--resume", action="store_true")
     group.add_argument("--verify", action="store_true")
-    main(MPI.COMM_WORLD, parser.parse_args())
+    parser.add_argument(
+        "--audit", type=Path, help="Write verified iteration metrics to a new JSON file"
+    )
+    options = parser.parse_args()
+    if options.audit and not options.verify:
+        parser.error("--audit requires --verify")
+    main(MPI.COMM_WORLD, options)

@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Transactional Remap | Experiment report</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f5f6f3;
+      color: #18344a;
+      font:
+        16px/1.5 system-ui,
+        sans-serif;
+    }
+    main,
+    header > div {
+      max-width: 1080px;
+      margin: auto;
+      padding: 24px 4%;
+    }
+    header {
+      background: #112e42;
+      color: white;
+    }
+    header p {
+      color: #b1e8da;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0.35em 0;
+    }
+    h1 {
+      font-size: clamp(26px, 4vw, 40px);
+      line-height: 1.18;
+      letter-spacing: -0.03em;
+    }
+    h2 {
+      font-size: 22px;
+    }
+    section {
+      margin: 0 0 26px;
+      background: white;
+      padding: clamp(14px, 3vw, 30px);
+      border: 1px solid #dce2e3;
+      border-radius: 10px;
+    }
+    .tag {
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      font-size: 12px;
+      text-transform: uppercase;
+      color: #087965;
+    }
+    header .tag {
+      color: #92dfca;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    button,
+    select,
+    input {
+      font: inherit;
+      color: inherit;
+      accent-color: #087965;
+    }
+    button,
+    select,
+    input[type="number"] {
+      background: #fff;
+      border: 1px solid #a3b7c2;
+      padding: 6px 10px;
+      border-radius: 5px;
+    }
+    button {
+      cursor: pointer;
+    }
+    button:hover {
+      background: #edf8f4;
+    }
+    button:disabled {
+      opacity: 0.45;
+    }
+    input[type="range"] {
+      min-width: 90px;
+      flex: 1;
+    }
+    small,
+    .note {
+      font-size: 14px;
+      color: #526576;
+    }
+    #decision {
+      color: #007361;
+      font-weight: 650;
+      margin: 12px 0;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+      gap: 20px;
+    }
+    svg {
+      width: 100%;
+      display: block;
+      font: 13px system-ui;
+      fill: #435669;
+    }
+    .scroll {
+      overflow: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      white-space: nowrap;
+      font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    td,
+    th {
+      padding: 8px;
+      text-align: right;
+      border-bottom: 1px solid #e1e7e9;
+    }
+    th:first-child,
+    td:first-child {
+      text-align: left;
+    }
+    .best {
+      background: #e0f6eb;
+      color: #075d53;
+    }
+    .warn {
+      color: #ac4618;
+    }
+    output {
+      font-variant-numeric: tabular-nums;
+    }
+    #facts {
+      padding: 10px 0;
+    }
+    #status {
+      font-weight: 700;
+    }
+    strong {
+      color: #087965;
+    }
+    footer {
+      padding-bottom: 30px;
+    }
+  </style>
+  <header>
+    <div>
+      <span class="tag">Transactional Remap / Michael Rapoport</span>
+      <h1>When a time step fails</h1>
+      <p>
+        Inspect the solver estimates, follow the rollback and compare nine
+        time-step configurations.
+      </p>
+    </div>
+  </header>
+  <main>
+    <section>
+      <div class="row">
+        <div>
+          <span class="tag">01 / Replay</span>
+          <h2>Follow the field updates</h2>
+        </div>
+        <label
+          >Run
+          <select id="case"></select
+        ></label>
+      </div>
+      <div class="row" id="facts">
+        <output id="step"></output><span id="status"></span>
+      </div>
+      <div class="row">
+        <button id="prev" aria-label="Previous iteration">←</button
+        ><input
+          id="frame"
+          aria-label="Recorded iteration"
+          type="range"
+          min="0"
+          value="10"
+        /><button id="next" aria-label="Next iteration">→</button>
+      </div>
+      <p id="origin" class="note"></p>
+      <div class="grid">
+        <div>
+          <h3>Relative residual</h3>
+          <svg
+            id="curve"
+            role="img"
+            aria-label="Residuals by iteration on a logarithmic scale"
+            viewBox="0 0 430 212"
+          ></svg>
+          <small
+            >Each group is one attempt. The dotted line marks 1e-4. Orange
+            indicates rejection.</small
+          >
+        </div>
+        <div>
+          <h3>
+            <select id="mode" aria-label="Field view">
+              <option>Panel displacement</option>
+              <option>Pressure and traction</option>
+              <option>Traction correction</option>
+            </select>
+          </h3>
+          <svg
+            id="field"
+            role="img"
+            aria-label="Selected fields over the panel"
+            viewBox="0 0 430 212"
+          ></svg>
+          <small id="legend"></small>
+        </div>
+      </div>
+      <p id="metrics"></p>
+    </section>
+    <section>
+      <span class="tag">02 / Step selection</span>
+      <h2>How much deviation is acceptable?</h2>
+      <p>
+        Compare final panel displacement with the 0.05 s run. Change the allowed
+        maximum absolute difference at any node. Try 0.01 and 0.1.
+      </p>
+      <label
+        >Allowed difference
+        <input
+          type="number"
+          id="budget"
+          min="0"
+          step="any"
+          style="width: 120px"
+      /></label>
+      <p id="decision" aria-live="polite"></p>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Run</th>
+              <th>Start (s)</th>
+              <th>Floor (s)</th>
+              <th>Iterations</th>
+              <th>Rollbacks</th>
+              <th>Max difference</th>
+              <th>Decision</th>
+            </tr>
+          </thead>
+          <tbody id="ranking"></tbody>
+        </table>
+      </div>
+      <p class="note">
+        Select a run to replay it. Only completed runs with load error ≤ 1e-10
+        qualify. Ranking counts all iterations, including rejected work. The
+        reference is a numerical comparison, not a physical accuracy standard.
+      </p>
+    </section>
+    <section>
+      <span class="tag">03 / Distributed verification</span>
+      <h2>MPI checks</h2>
+      <div id="mpi"></div>
+    </section>
+    <footer class="note">
+      Generated locally from stored fields and transaction records. Changing the
+      budget filters the recorded runs without running a new simulation.
+    </footer>
+  </main>
+  <script>
+    const data = __RUN_DATA__;
+    const el = (id) => document.getElementById(id),
+      pick = el("case"),
+      frame = el("frame"),
+      budget = el("budget");
+    const fmt = (n) => n.toExponential(3);
+    const line = (x, y, a, b, c = "#d4dfe4", dash = "") =>
+      '<line x1="' +
+      x +
+      '" y1="' +
+      y +
+      '" x2="' +
+      a +
+      '" y2="' +
+      b +
+      '" stroke="' +
+      c +
+      '" stroke-dasharray="' +
+      dash +
+      '"/>';
+    const label = (x, y, t) =>
+      '<text x="' + x + '" y="' + y + '">' + t + "</text>";
+    const path = (points, color, dashed = false) =>
+      '<polyline points="' +
+      points.join(" ") +
+      '" fill="none" stroke="' +
+      color +
+      '" stroke-width="2.5" stroke-dasharray="' +
+      (dashed ? "5 4" : "") +
+      '"/>';
+    for (const c of data.cases)
+      pick.add(new Option(c.case + " · " + c.initial + " s", c.case));
+    function draw() {
+      const rows = data.traces[pick.value],
+        i = Number(frame.value),
+        r = rows[i];
+      const base =
+        rows
+          .slice(0, i)
+          .reverse()
+          .find((a) => a.status === "COMMITTED") || rows[0];
+      const rejected = r.status === "ROLLED_BACK",
+        ink = rejected ? "#b54a21" : "#007765";
+      el("step").textContent =
+        "Target " +
+        r.target +
+        " s   /   Step " +
+        r.dt +
+        " s   /   Attempt " +
+        r.attempt +
+        "   /   Iteration " +
+        r.k;
+      el("status").textContent = i
+        ? r.status.replace("_", " ")
+        : "INITIAL STATE";
+      el("status").style.color = ink;
+      el("prev").disabled = i === 0;
+      el("next").disabled = i === rows.length - 1;
+      const next = rows[i + 1];
+      el("origin").textContent =
+        "Parent checkpoint " +
+        base.target +
+        " s. " +
+        (rejected && (!next || next.k === 1)
+          ? next
+            ? "Restored this checkpoint and retried at " + next.target + " s."
+            : "The next step would violate the floor. Run stopped."
+          : "Record " + (i + 1) + " of " + rows.length + ".");
+      el("metrics").textContent =
+        "Residual " +
+        fmt(r.residual) +
+        "   /   Load error before correction " +
+        fmt(r.raw_error) +
+        "   /   After " +
+        fmt(r.load_error);
+      let plot = "",
+        field = "";
+      const x = (j) => 48 + (365 * j) / (rows.length - 1),
+        y = (v) => 20 - 26 * Math.log10(Math.max(v, 1e-6));
+      for (let k = 0; k <= 6; k += 2)
+        plot +=
+          line(
+            48,
+            20 + 26 * k,
+            416,
+            20 + 26 * k,
+            k === 4 ? "#294c62" : "#d4dfe4",
+            k === 4 ? "4 3" : "",
+          ) + label(3, 25 + 26 * k, "1e" + -k);
+      plot += line(x(i), 8, x(i), 180, "#738f9e");
+      rows.forEach((a, j) => {
+        if (!j) return;
+        const c = a.status === "ROLLED_BACK" ? "#b54a21" : "#007765";
+        if (a.k > 1)
+          plot += line(
+            x(j - 1),
+            y(rows[j - 1].residual),
+            x(j),
+            y(a.residual),
+            c,
+          );
+        plot +=
+          '<circle cx="' +
+          x(j) +
+          '" cy="' +
+          y(a.residual) +
+          '" r="' +
+          (j === i ? 5 : 2.8) +
+          '" fill="' +
+          c +
+          '"/>';
+      });
+      el("curve").innerHTML = plot + label(138, 202, "Iteration in run order");
+      const mode = el("mode").selectedIndex;
+      const a = [
+        r.displacement,
+        r.pressure,
+        r.traction.map((v, j) => v - r.uncorrected[j]),
+      ][mode];
+      const b = [base.displacement, r.traction, a.map(() => 0)][mode];
+      el("legend").textContent = [
+        "Solid shows the selected estimate. Dashed shows its checkpoint. The vertical scale adapts to the larger field.",
+        "Solid is pressure on 128 nodes. Dashed is corrected traction on 80 nodes. Curves can overlap.",
+        "Corrected traction minus raw interpolation on the 80 panel nodes. The dashed line marks zero.",
+      ][mode];
+      const peak = Math.max(1e-12, ...a, ...b),
+        low = Math.min(0, ...a, ...b);
+      const tick = (n) =>
+        Math.abs(n) > 0 && Math.abs(n) < 0.1
+          ? n.toExponential(1)
+          : n.toFixed(1);
+      for (const v of [0, 0.5, 1])
+        field +=
+          line(48, 176 - 156 * v, 414, 176 - 156 * v) +
+          label(2, 180 - 156 * v, tick(low + v * (peak - low)));
+      const points = (a) =>
+        a.map(
+          (v, j) =>
+            48 +
+            (j * 366) / (a.length - 1) +
+            "," +
+            (176 - (156 * (v - low)) / (peak - low)),
+        );
+      el("field").innerHTML =
+        field +
+        path(points(a), ink) +
+        path(points(b), "#677e94", true) +
+        label(48, 202, "0") +
+        label(173, 202, "Position (m)") +
+        label(404, 202, "1");
+    }
+    function selectRun() {
+      frame.max = data.traces[pick.value].length - 1;
+      frame.value = pick.value === "adaptive" ? 10 : frame.max;
+      draw();
+    }
+    el("mode").onchange = draw;
+    pick.onchange = selectRun;
+    frame.oninput = draw;
+    el("prev").onclick = () => {
+      frame.stepDown();
+      draw();
+    };
+    el("next").onclick = () => {
+      frame.stepUp();
+      draw();
+    };
+    function rank() {
+      const b = budget.valueAsNumber;
+      const reason = (c) =>
+        !c.complete
+          ? "Floor fault"
+          : c.max_load_error > data.load_limit
+            ? "Load error"
+            : c.difference <= b
+              ? "Eligible"
+              : "Over budget";
+      const winner = data.cases
+        .filter((c) => reason(c) === "Eligible")
+        .sort(
+          (a, b) =>
+            a.iterations - b.iterations ||
+            a.difference - b.difference ||
+            a.initial - b.initial,
+        )[0];
+      el("decision").textContent = winner
+        ? "Selected " +
+          winner.initial +
+          " s · " +
+          winner.iterations +
+          " iterations · maximum difference " +
+          fmt(winner.difference)
+        : "Enter a nonnegative budget.";
+      el("ranking").innerHTML = data.cases
+        .map(
+          (c) =>
+            '<tr class="' +
+            (winner === c ? "best" : "") +
+            '"><td><button data-run="' +
+            c.case +
+            '">' +
+            c.case +
+            "</button></td>" +
+            [
+              c.initial,
+              c.minimum,
+              c.iterations,
+              c.rollbacks,
+              c.complete ? fmt(c.difference) : "—",
+              winner === c ? "Selected" : reason(c),
+            ]
+              .map((v) => "<td>" + v + "</td>")
+              .join("") +
+            "</tr>",
+        )
+        .join("");
+    }
+    el("ranking").onclick = (e) => {
+      if (e.target.dataset.run) {
+        pick.value = e.target.dataset.run;
+        selectRun();
+        pick.focus();
+        pick.scrollIntoView({ block: "center" });
+      }
+    };
+    budget.value = data.budget;
+    budget.oninput = rank;
+    rank();
+    selectRun();
+    el("mpi").innerHTML =
+      Object.values(data.mpi)
+        .map(
+          (m) =>
+            "<p><strong>" +
+            m.case +
+            "</strong> · " +
+            m.ranks +
+            " ranks · " +
+            m.nodes.join(" / ") +
+            " nodes · " +
+            m.database +
+            " · " +
+            m.iterations +
+            " iterations · maximum load error " +
+            fmt(m.max_load_error) +
+            "</p>",
+        )
+        .join("") ||
+      "Serial run only. Add --mpi to include the restart and large panel checks.";
+  </script>
+</html>

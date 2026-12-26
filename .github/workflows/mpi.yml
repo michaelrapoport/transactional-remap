@@ -24,12 +24,16 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install mpich -r hpc/requirements.txt
-      - name: Uneven partitions, rollback, SQL restart and equivalence
-        run: |
-          mpiexec -n 3 python -m mpi4py -m hpc.run --out runs/pg --postgres --stop-after 2
-          mpiexec -n 3 python -m mpi4py -m hpc.run --out runs/pg --resume
-          mpiexec -n 3 python -m mpi4py -m hpc.run --out runs/pg --verify
-          python -m hpc.compare runs/pg
+      - name: Reproduce the whitepaper with PostgreSQL
+        run: python reproduce.py --mpi --postgres --out runs/paper
+      - uses: actions/upload-artifact@v6
+        with:
+          name: whitepaper-results
+          path: |
+            runs/paper/report.html
+            runs/paper/cases.csv
+            runs/paper/*.json
+          if-no-files-found: error
       - name: Local ledger and corruption detection
         run: |
           mpiexec -n 2 python -m mpi4py -m hpc.run --out runs/local

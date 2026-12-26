@@ -1,5 +1,5 @@
 simulation:
-  id: "fsi-hypersonic-panel-poc-01"
+  id: "transactional-panel"
   t_start: 0.0
   t_end: 0.30
   dt_initial: 0.10
