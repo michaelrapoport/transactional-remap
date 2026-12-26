@@ -1,0 +1,22 @@
+simulation:
+  id: "fsi-hypersonic-panel-poc-01"
+  t_start: 0.0
+  t_end: 0.30
+  dt_initial: 0.10
+  dt_min: 0.0125
+  coupling_mode: "implicit"
+  max_sub_iterations: 5
+  convergence_tolerance: 1.0e-4
+  adaptive_rollback_factor: 0.5
+containers:
+  pmc_fluid:
+    mesh_nodes: 128
+  pmc_struct:
+    mesh_nodes: 80
+couplings:
+  - source: "pmc_fluid.pressure_field"
+    target: "pmc_struct.traction_input"
+    remapper: "conservative_linear_1d"
+  - source: "pmc_struct.displacement_field"
+    target: "pmc_fluid.wall_displacement"
+    remapper: "consistent_linear_1d"
