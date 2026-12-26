@@ -17,6 +17,8 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       REMAP_DSN: postgresql://postgres:ci_test_only@localhost:5432/postgres
+      # Hosted runners can expose unusable RDMA devices. This CI job runs on one VM.
+      UCX_TLS: "self,sm,tcp"
       OPENBLAS_NUM_THREADS: "1"
     steps:
       - uses: actions/checkout@v6
