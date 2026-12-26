@@ -1,5 +1,7 @@
 # Distributed panel benchmark
 
+[Overview](../README.md) · [Checkpoint architecture](../docs/checkpoints.md) · [Serial reference](../docs/serial.md)
+
 Each MPI rank advances part of the fluid mesh and part of the structural mesh. Rank zero manages the SQL transaction. Arrays stay partitioned during computation, checkpoint and restore.
 
 ## Run on Linux
@@ -29,6 +31,26 @@ mpiexec -n 4 python -m mpi4py -m hpc.run --out runs/restart --verify
 The first command exits after recording the five rejected iterations. The next job reloads the 0.10 s checkpoint and recovers the proposed 0.05 s step from the rejected attempt. An interrupted job can retry an unfinished attempt after the database rolls back the disconnected writer.
 
 Keep the original rank count, run directory and database. Only one job may write to a run at a time. The MPI Python launcher shown above aborts the job on an uncaught rank error. Relaunch after the previous job ends. If the seed never committed, use a fresh directory.
+
+### Run the larger panel locally
+
+Use the same Linux environment as the small example. The following commands use SQLite and four ranks. The mesh sizes deliberately leave uneven partitions.
+
+~~~bash
+mpiexec -n 4 python -m mpi4py -m hpc.run --out runs/panel --config hpc/panel.yaml
+mpiexec -n 4 python -m mpi4py -m hpc.run --out runs/panel --verify
+~~~
+
+### Select PostgreSQL
+
+With a configured libpq service named remap, the following example exercises the same backend as the Slurm job. Keep the connection available for subsequent verification, comparison and restart.
+
+~~~bash
+export REMAP_DSN='service=remap'
+mpiexec -n 3 python -m mpi4py -m hpc.run --out runs/pg --postgres
+mpiexec -n 3 python -m mpi4py -m hpc.run --out runs/pg --verify
+python -m hpc.compare runs/pg
+~~~
 
 ## Submit on Slurm
 
@@ -77,3 +99,27 @@ A four-rank MPICH run on one Linux host under WSL used the larger panel, complet
 `max_wall_s` reports the slowest rank's time in the stepping loop, including field writes, communication and SQL commits. It excludes startup, partition planning, initial checkpoint, restart loading and final verification. For scaling studies, hold the mesh and storage fixed, repeat runs with fresh directories and compare identical iteration counts. Collective bookkeeping grows with rank count. Small files, metadata contention and global reductions can dominate at scale.
 
 The models are synthetic and one-dimensional. Multi-node speedup, hardware RDMA performance and 3D accuracy remain unmeasured.
+
+## Command reference
+
+Invoke `python -m mpi4py -m hpc.run` through your MPI launcher. Use `--help` to inspect the installed interface.
+
+| Option | Effect |
+|---|---|
+| `--out PATH` | Required. Pick a new directory for creation or the existing directory for verification and restart. |
+| `--config PATH` | YAML for a new run. Defaults to the small root configuration. The Slurm example passes the larger panel explicitly. |
+| `--postgres` | Select PostgreSQL at creation. The DSN comes from `REMAP_DSN`. |
+| `--stop-after N` | Pause after N attempts in this invocation, including rejected attempts. The seed is excluded. Use a positive integer. |
+| `--resume` | Read the recorded configuration and backend, then continue from the latest commit. |
+| `--verify` | Validate the saved history and field chunks without advancing time. Mutually exclusive with `--resume`. |
+
+## Troubleshooting
+
+| Symptom | Next step |
+|---|---|
+| Every process reports a single rank or the output path already exists | Check that the launcher and mpi4py use compatible MPI libraries. For a new job, choose an unused output path. |
+| Rank count mismatch | Read `ranks` in `run.json` and relaunch with that many tasks. |
+| No seed checkpoint | Check the original job log for startup and database errors. Start a new run after correcting them. |
+| Missing field on another node | Confirm every node sees the same shared path and supports hard links. Verify the restored backup before resuming. |
+| `complete=False` after verification | Check for an intentional pause, scheduler interruption or floor fault. Resuming with the same configuration cannot resolve a deterministic floor fault. |
+| Step below the floor | Start a fresh run after checking the iteration budget, minimum step and remaining interval. Editing the input YAML does not change a resumed run. |

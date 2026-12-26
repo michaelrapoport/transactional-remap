@@ -1,24 +1,22 @@
 # Transactional Remap
 
-[![Benchmark](https://github.com/michaelrapoport/transactional-remap/actions/workflows/benchmark.yml/badge.svg)](https://github.com/michaelrapoport/transactional-remap/actions/workflows/benchmark.yml)
+[![Serial benchmark](https://github.com/michaelrapoport/transactional-remap/actions/workflows/benchmark.yml/badge.svg)](https://github.com/michaelrapoport/transactional-remap/actions/workflows/benchmark.yml) [![Distributed panel](https://github.com/michaelrapoport/transactional-remap/actions/workflows/mpi.yml/badge.svg)](https://github.com/michaelrapoport/transactional-remap/actions/workflows/mpi.yml)
 
-[![Distributed panel](https://github.com/michaelrapoport/transactional-remap/actions/workflows/mpi.yml/badge.svg)](https://github.com/michaelrapoport/transactional-remap/actions/workflows/mpi.yml)
+Transactional Remap is a Python benchmark for recovering a coupled fluid–structure simulation when a time step fails. Run it in one process or distribute both meshes across MPI ranks. Both versions preserve the failed iterations so you can inspect what happened and compare the retry with the original attempt.
 
-**[Distributed HPC guide](hpc/README.md)** · [Slurm job](hpc/panel.sbatch) · [Large mesh](hpc/panel.yaml)
+[Serial guide](docs/serial.md) · [MPI and Slurm guide](hpc/README.md) · [Checkpoint architecture](docs/checkpoints.md) · [Configuration](coupling.yaml)
 
-Choose the serial reference below for a first run or the MPI version for partitioned computation, shared checkpoints, PostgreSQL and restart across jobs.
+## Choose a run
 
-What happens when a fluid solver and a flexible panel stop agreeing halfway through a simulation? This executable 1D example injects a stiffness shock, restores both models from the same checkpoint, and completes the run with a smaller time step.
+| Goal | Entry point | Storage and recovery |
+|---|---|---|
+| Reproduce the reference trace | [Serial Python](simulate.py) | SQLite and local field files. Automatic rollback within the run. |
+| Check distributed results against the reference | [Local MPI](hpc/README.md#run-on-linux) | SQLite and partitioned fields. Restart across jobs with the same rank count. |
+| Run a larger panel on a cluster | [Slurm](hpc/README.md#submit-on-slurm) | PostgreSQL and shared files. The example requests eight ranks on two nodes. |
 
-**Watch the two attempts at 0.20 s.** The first exhausts five iterations. After rollback to 0.10 s, the solver takes a half step to 0.15 s. It reaches 0.20 s again in three iterations and keeps the smaller step through 0.30 s.
+## Quick start
 
-![Six attempts in execution order. The second stays above the dotted convergence threshold. All four subsequent attempts cross below it.](trace.png)
-
-Each dot is a recorded coupling iteration. The horizontal axis follows execution order, so the target time moves backward after the rejected attempt. The dotted line marks the tolerance of 0.0001.
-
-## Run the serial reference
-
-Use Python 3.11 or newer with SQLite support. PyYAML is the only third-party runtime dependency. The models run in one process with local files. No credentials, environment variables, database server or external solvers are required.
+Use Python 3.11 or newer. Clone the project and create a virtual environment.
 
 ~~~bash
 git clone https://github.com/michaelrapoport/transactional-remap.git
@@ -26,104 +24,54 @@ cd transactional-remap
 python -m venv .venv
 ~~~
 
-Activate the environment with `source .venv/bin/activate` on macOS or Linux, or `.\.venv\Scripts\Activate.ps1` in PowerShell. Then run these commands from the project root.
+Activate it with `source .venv/bin/activate` on Linux or macOS, or `.\.venv\Scripts\Activate.ps1` in PowerShell. Run commands from the repository root. Choose a new `--out` directory for each fresh run.
+
+### Serial reference
 
 ~~~bash
 python -m pip install -r requirements.txt
-python simulate.py
-python simulate.py --verify
+python simulate.py --out runs/demo
+python simulate.py --out runs/demo --verify
 python -m unittest -v
 ~~~
 
-The first run creates `runs/demo/`. Verification reads the stored results without rerunning the simulation. Use a fresh path for each experiment, for example `python simulate.py --out runs/second`.
+Look for one `ROLLED_BACK` line, a final commit at 0.30 s and a verified checkpoint digest. The [serial guide](docs/serial.md) explains the residuals, YAML controls and SQLite queries.
 
-## Measured benchmark
+### Local MPI on Linux
 
-The default configuration couples 128 pressure nodes to 80 displacement nodes on a unit interval. The table shows the last iteration of each attempted step, excluding the seed at time zero.
-
-| Target (s) | Step (s) | Iterations | Relative residual | Result |
-|---:|---:|---:|---:|---|
-| 0.10 | 0.10 | 5 | 6.1479e-06 | Committed |
-| 0.20 | 0.10 | 5 | 4.6346e-01 | Rolled back |
-| 0.15 | 0.05 | 3 | 3.5833e-05 | Committed |
-| 0.20 | 0.05 | 3 | 2.1898e-05 | Committed |
-| 0.25 | 0.05 | 3 | 2.1697e-05 | Committed |
-| 0.30 | 0.05 | 3 | 2.1492e-05 | Committed |
-
-The largest absolute difference between the pressure and traction integrals at these six endpoints was about 1.42 × 10⁻¹⁴ in a local run. Floating-point details can vary by platform. A small transfer error measures load preservation. The residual separately measures agreement between successive displacement estimates.
-
-## Coupling algorithm
-
-[simulate.py](simulate.py) loads [coupling.yaml](coupling.yaml) and resolves operators by source and target, independently of YAML list order. [physics.py](physics.py) implements both model interfaces and the two transfer operators.
-
-1. Start from the last committed structural displacement. Interpolate it onto the fluid grid.
-2. Compute pressure from a sinusoidal load plus displacement feedback. At target times ≥ 0.19 s with a step > 0.06 s, the feedback gain jumps from 0.35 to 12.5.
-3. Transfer pressure to structural traction. Update displacement using a spatial compliance profile and stiffness of `8 / (1 + 0.5 dt)`.
-4. Store pressure, displacement and traction. Record the relative residual `||u_new − u_old||₂ / (||u_new||₂ + 1e-12)`.
-5. Commit the final iteration if the residual is strictly below tolerance. Otherwise iterate up to the configured limit.
-6. On exhaustion, mark the entire attempt as rolled back in one SQLite transaction. Restore both models from the previous committed fields, reduce the step and retry from the same time.
-
-### Why use two remappers?
-
-| Direction | Operator | Invariant |
-|---|---|---|
-| Fluid → structure | `conservative_linear_1d` | Rescale interpolated nodal values to preserve the trapezoidal signed load integral. |
-| Structure → fluid | `consistent_linear_1d` | Evaluate the piecewise-linear displacement at each target node. Shared nodes retain their values without global scaling. |
-
-When the target integral has magnitude at most 1e-12, the conservative operator rescales positive and negative components separately. If the target grid completely misses a significant component in this branch, the run stops with a refinement error. Global integral conservation alone cannot guarantee local accuracy.
-
-## Experiment with recovery
-
-Copy `coupling.yaml` to `experiment.yaml`, change one setting, then run the copy.
+For a workstation without an existing MPI installation, use the following commands in the activated environment. On a managed cluster, [use the site MPI installation](hpc/README.md#submit-on-slurm).
 
 ~~~bash
-python simulate.py --config experiment.yaml --out runs/experiment
-python simulate.py --verify --out runs/experiment
+python -m pip install mpich -r hpc/requirements.txt
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+mpiexec -n 3 python -m mpi4py -m hpc.run --out runs/mpi
+mpiexec -n 3 python -m mpi4py -m hpc.run --out runs/mpi --verify
+python -m hpc.compare runs/mpi
 ~~~
 
-| Setting under `simulation` | Default | Experiment |
-|---|---:|---|
-| `t_start`, `t_end` | 0.0, 0.30 | Change the horizon. The last step is clipped to the remaining interval. |
-| `dt_initial` | 0.10 | Set to 0.05 to avoid the shock. |
-| `dt_min` | 0.0125 | Set to 0.075 to reject the proposed 0.05 retry. |
-| `adaptive_rollback_factor` | 0.5 | Choose a multiplier strictly between zero and one. |
-| `max_sub_iterations` | 5 | Set to 1 to force repeated failures down to the floor. |
-| `convergence_tolerance` | 1.0e-4 | Reduce to demand closer agreement. |
+Expect `history rows=23 committed_time=0.30 complete=True`. The final command runs a fresh serial simulation and compares pressure, displacement, traction, residuals and decisions at every iteration. Use it on small cases because it gathers full fields into one process.
 
-Only implicit coupling is supported. Each model needs at least two nodes. The step can shrink and stays reduced after recovery. The floor also applies to a clipped final interval. A step exactly at the floor is allowed.
+## Why 0.20 seconds appears twice
 
-## Inspect the two storage tiers
+The fluid model applies pressure at 128 nodes. The panel returns displacement at 80 nodes. Pressure transfer preserves the integrated load, while displacement transfer interpolates local motion without global rescaling.
 
-[ledger.py](ledger.py) creates the [SQLite schema](schema.sql) and stores an exact configuration snapshot alongside each run.
+![The second attempt stalls above the dotted tolerance. Four smaller steps then converge.](trace.png)
 
-- **Control plane** — `ledger.sqlite` records target time, step, iteration, residual, status, three field references and checkpoint links in `tsl_state_records`. Only the final iteration of a successful attempt becomes `COMMITTED`. Earlier estimates remain `TENTATIVE` for inspection. Every iteration of a failed attempt becomes `ROLLED_BACK`.
-- **Data plane** — `blobs/` stores little-endian float64 arrays by SHA-256 digest. Identical arrays share one file. Rejected fields remain available for diagnosis.
+The plot follows execution order. Each dot is a coupling iteration, and the dotted line marks the residual tolerance of 1e-4.
 
-Run this query in a SQLite client against `runs/demo/ledger.sqlite` to compare the two attempts at 0.20 s.
+| Target time | Step | Iterations | Final residual | Decision |
+|---|---:|---:|---:|---|
+| 0.10 s | 0.10 s | 5 | 6.1479e-06 | Commit the first checkpoint after initialization |
+| 0.20 s | 0.10 s | 5 | 4.6346e-01 | Restore 0.10 s after the injected shock |
+| 0.15 s | 0.05 s | 3 | 3.5833e-05 | Accept the smaller step |
+| 0.20 s | 0.05 s | 3 | 2.1898e-05 | Reach the original target |
+| 0.25 s | 0.05 s | 3 | 2.1697e-05 | Keep the reduced step |
+| 0.30 s | 0.05 s | 3 | 2.1492e-05 | Finish the run |
 
-~~~sql
-SELECT tx_id, dt_used, sub_iter_k, residual_norm, status,
-       substr(prev_merkle, 1, 12) AS parent
-FROM tsl_state_records
-WHERE sim_time = 0.20
-ORDER BY tx_id;
-~~~
+The default run records **23 rows** including the seed. Six rows are committed checkpoints, five belong to the rejected attempt and twelve retain intermediate estimates. [Inspect the records](docs/checkpoints.md#inspect-a-run) or [pause and resume after the rejection](hpc/README.md#test-restart-after-rollback).
 
-The first five rows reference the 0.10 s checkpoint. The next three reference the newly committed 0.15 s checkpoint.
+## Validation and scope
 
-The verifier recomputes every field digest and checks each row against its preceding committed checkpoint. The chain uses the previous digest, hexadecimal floating-point time and three field URIs separated by pipes. The seed contains the actual remapped traction. These encoding choices affect digest prefixes. The chain does not authenticate every metadata column or detect deletion of a valid suffix. Verification can pass for a cleanly halted partial run. Check the last committed time for completion.
+The [distributed tests](.github/workflows/mpi.yml) exercise PostgreSQL restart, SQLite, serial equivalence and detection of damaged field files. A separate four-rank run on one machine completed the [larger panel](hpc/panel.yaml) with 131,073 fluid nodes and 81,921 structural nodes.
 
-## Testing and operation
-
-[test_simulate.py](test_simulate.py) exercises the numerical trace, both restore calls, horizon clipping, floor exhaustion, invalid configuration, mesh transfer and corrupted data. [GitHub Actions](.github/workflows/benchmark.yml) runs the tests and CLI on Python 3.11 and 3.13. To regenerate the chart from a default run, install Matplotlib and run `python plot.py`.
-
-For batch use, install the same dependencies on the worker and provide one writable output directory per run. Archive the database, configuration and blobs together after the process exits.
-
-| Symptom | What to check |
-|---|---|
-| Output already exists | Use another `--out` path. Existing runs are preserved. |
-| Step below minimum | Inspect the last committed time and rejected rows. Check the remaining horizon and the iteration budget. |
-| Missing or corrupt field | Restore the complete run from a trusted copy or rerun in a new directory. |
-| Target mesh lost a signed component | Increase the receiving mesh resolution. |
-
-The serial reference uses synthetic, in-process models. SQLite makes the ledger transition atomic. File writes and solver restores are separate operations, so an interrupted process can leave unreferenced files. The MPI version supports explicit job restart. Both versions use synthetic 1D physics, and neither implements a distributed transaction across files and SQL.
+This is a synthetic 1D coupling benchmark. The Slurm script is a deployment example. Multi-node scaling, RDMA performance and 3D physical accuracy remain unmeasured.
