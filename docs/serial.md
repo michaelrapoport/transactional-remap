@@ -1,6 +1,6 @@
 # Serial reference
 
-[Project overview](../README.md) · [MPI and Slurm guide](../hpc/README.md)
+[Project overview](../README.md) · [Full example](experiments.md) · [MPI and Slurm guide](../hpc/README.md)
 
 Run these commands from the root of a fresh checkout. For installation from GitHub, see the [quick start](../README.md#quick-start).
 

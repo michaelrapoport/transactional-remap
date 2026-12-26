@@ -20,6 +20,16 @@ python -m hpc.compare runs/first
 
 The default [128/80 configuration](../coupling.yaml) produces 23 records including the seed. Look for one rejected 0.20 s attempt, a 0.15 s retry and a final `committed_time=0.30` with `complete=True`. The comparison command reconstructs every field and runs the serial reference, so reserve it for small cases.
 
+### Run the complete study
+
+After installing the dependencies, launch `python reproduce.py --mpi --out runs/full` from a single shell. The wrapper calls `mpiexec` itself and requires capacity for four ranks. It runs nine serial cases, interrupts the small MPI example at an attempt boundary, verifies the pause, resumes, compares the fields and runs the larger panel. For PostgreSQL, configure `REMAP_DSN` and add `--postgres`. The serial reference always uses SQLite.
+
+Verification recomputes the displacement residual from the local chunks and global norms. At each first iteration the comparison starts from the last committed displacement, even after a rejection. Use this command to export a separate [audit](../docs/experiments.md#output-files) for the first example.
+
+~~~bash
+mpiexec -n 3 python -m mpi4py -m hpc.run --out runs/first --verify --audit runs/first-audit.json
+~~~
+
 ### Test restart after rollback
 
 ~~~bash
@@ -111,6 +121,7 @@ Invoke `python -m mpi4py -m hpc.run` through your MPI launcher. Use `--help` to 
 | `--postgres` | Select PostgreSQL at creation. The DSN comes from `REMAP_DSN`. |
 | `--stop-after N` | Pause after N attempts in this invocation, including rejected attempts. The seed is excluded. Use a positive integer. |
 | `--resume` | Read the recorded configuration and backend, then continue from the latest commit. |
+| `--audit PATH` | With `--verify`, write a new JSON file containing per-iteration residuals, decisions and integrated load differences. |
 | `--verify` | Validate the saved history and field chunks without advancing time. Mutually exclusive with `--resume`. |
 
 ## Troubleshooting

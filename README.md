@@ -10,10 +10,21 @@ Transactional Remap is a Python benchmark for recovering a coupled fluid–struc
 
 [Serial guide](docs/serial.md) · [MPI and Slurm guide](hpc/README.md) · [Checkpoint architecture](docs/checkpoints.md) · [Configuration](coupling.yaml)
 
+## Reproduce the paper
+
+[Run the complete example](docs/experiments.md) or download **whitepaper-results** from a successful [distributed workflow run](https://github.com/michaelrapoport/transactional-remap/actions/workflows/mpi.yml). Extract the archive and open `report.html` in a browser. The report works offline.
+
+![Recorded rejection at the first 0.20 s target, with the residual history and panel displacement beside its last accepted state.](docs/replay.png)
+
+The replay starts at the fifth rejected iteration. Move forward one record to see the panel return to the 0.10 s checkpoint and retry at 0.15 s. Switch to **Traction correction** to see where the conservative transfer changed the interpolated load.
+
+The step comparison runs nine configurations. With a maximum final displacement difference of 0.01 relative to the 0.05 s reference, the fewest qualifying iterations were **20**. Relaxing that absolute limit to 0.1 admitted a **17-iteration** run starting at 0.06 s. The comparison measures agreement with a chosen reference. It cannot establish physical accuracy or a wall-clock speedup.
+
 ## Choose a run
 
 | Goal | Entry point | Storage and recovery |
 |---|---|---|
+| Replay the paper and compare step choices | [Experiment runner](reproduce.py) | Serial by default. Add `--mpi` for the restart and large panel. |
 | Reproduce the reference trace | [Serial Python](simulate.py) | SQLite and local field files. Automatic rollback within the run. |
 | Check distributed results against the reference | [Local MPI](hpc/README.md#run-on-linux) | SQLite and partitioned fields. Restart across jobs with the same rank count. |
 | Run a larger panel on a cluster | [Slurm](hpc/README.md#submit-on-slurm) | PostgreSQL and shared files. The example requests eight ranks on two nodes. |
@@ -29,6 +40,24 @@ python -m venv .venv
 ~~~
 
 Activate it with `source .venv/bin/activate` on Linux or macOS, or `.\.venv\Scripts\Activate.ps1` in PowerShell. Run commands from the repository root. Choose a new `--out` directory for each fresh run.
+
+### Full example
+
+For the three serial cases in the paper plus six additional step choices, run the following.
+
+~~~bash
+python -m pip install -r requirements.txt
+python reproduce.py --out runs/study
+~~~
+
+Open `runs/study/report.html`. To include both distributed experiments on Linux with local MPICH, run the following from the same environment.
+
+~~~bash
+python -m pip install mpich -r hpc/requirements.txt
+python reproduce.py --mpi --out runs/full
+~~~
+
+The second command launches three ranks for the restart and four for the large panel. Run it once from a normal shell. For an existing cluster MPI installation, see the [HPC guide](hpc/README.md#submit-on-slurm).
 
 ### Serial reference
 

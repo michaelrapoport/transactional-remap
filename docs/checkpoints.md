@@ -1,6 +1,6 @@
 # Checkpoints, rollback and restart
 
-[Overview](../README.md) · [Serial guide](serial.md) · [MPI operations](../hpc/README.md)
+[Overview](../README.md) · [Full example](experiments.md) · [Serial guide](serial.md) · [MPI operations](../hpc/README.md)
 
 A checkpoint ties the fluid pressure, structural displacement and transferred traction to one accepted simulation time. Both drivers record failed attempts. The MPI driver also reconstructs the next step when a new job resumes a run.
 
