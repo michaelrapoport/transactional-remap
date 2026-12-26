@@ -26,7 +26,7 @@ class FloorFault(RuntimeError):
     pass
 
 
-def run(config, directory):
+def parse_config(config):
     cfg = yaml.safe_load(config)
     sim = cfg["simulation"]
     edges = {
@@ -61,6 +61,11 @@ def run(config, directory):
     ):
         raise ValueError("Invalid time, rollback, mesh or convergence parameters")
 
+    return edges, nf, ns, limit, eps, t, end, dt, floor, factor
+
+
+def run(config, directory):
+    edges, nf, ns, limit, eps, t, end, dt, floor, factor = parse_config(config)
     fluid, structure = FluidPMC(nf), StructPMC(ns)
     store = Store(directory)
     store.create()

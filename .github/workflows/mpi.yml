@@ -1,0 +1,39 @@
+name: Distributed panel
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  mpi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci_test_only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      REMAP_DSN: postgresql://postgres:ci_test_only@localhost:5432/postgres
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install mpich -r hpc/requirements.txt
+      - name: Uneven partitions, rollback, SQL restart and equivalence
+        run: |
+          mpiexec -n 3 python -m mpi4py -m hpc.run --out runs/pg --postgres --stop-after 2
+          mpiexec -n 3 python -m mpi4py -m hpc.run --out runs/pg --resume
+          mpiexec -n 3 python -m mpi4py -m hpc.run --out runs/pg --verify
+          python -m hpc.compare runs/pg
+      - name: Local ledger and corruption detection
+        run: |
+          mpiexec -n 2 python -m mpi4py -m hpc.run --out runs/local
+          python -m hpc.compare runs/local
+          printf 'damaged' > "$(find runs/local/chunks -type f -print -quit)"
+          if mpiexec -n 2 python -m mpi4py -m hpc.run --out runs/local --verify > verify.log 2>&1; then exit 1; fi
+          grep 'Corrupt chunk' verify.log
